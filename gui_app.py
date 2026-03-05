@@ -5,7 +5,7 @@ import io
 import matplotlib
 matplotlib.use('Agg') # Prevent RuntimeError: main thread is not in main loop when drawing in background
 import matplotlib.pyplot as plt
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
 # Import our backend modules
 from data_fetcher import fetch_crypto_data, fetch_forex_data
@@ -62,7 +62,7 @@ class MarketAnalyzerApp(ctk.CTk):
         # --- Window Setup ---
         self.title("市場熱力圖分析器 (Market Heatmap Analyzer)")
         self.geometry("1400x900")
-        ctk.set_appearance_mode("light")
+        ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
         # --- Layout Configuration ---
@@ -77,9 +77,17 @@ class MarketAnalyzerApp(ctk.CTk):
         self.left_frame.grid(row=0, column=0, padx=10, pady=10, sticky="nsew")
         self.left_frame.grid_rowconfigure(4, weight=1) # Log box expands
 
-        # 1. Title
-        title_label = ctk.CTkLabel(self.left_frame, text="設定控制台", font=ctk.CTkFont(size=20, weight="bold"))
-        title_label.grid(row=0, column=0, padx=20, pady=(20, 10), sticky="w")
+        # 1. Title & Theme Switch
+        title_frame = ctk.CTkFrame(self.left_frame, fg_color="transparent")
+        title_frame.grid(row=0, column=0, padx=20, pady=(20, 10), sticky="ew")
+        title_frame.grid_columnconfigure(0, weight=1)
+        
+        title_label = ctk.CTkLabel(title_frame, text="設定控制台", font=ctk.CTkFont(size=20, weight="bold"))
+        title_label.grid(row=0, column=0, sticky="w")
+        
+        self.appearance_switch = ctk.CTkSwitch(title_frame, text="深色模式", command=self.change_appearance_mode_event, width=80)
+        self.appearance_switch.grid(row=0, column=1, sticky="e")
+        self.appearance_switch.select()
 
         # 2. Category Selection (Dropdown/OptionMenu)
         cat_label = ctk.CTkLabel(self.left_frame, text="請選擇市場分類", font=ctk.CTkFont(size=14))
@@ -108,16 +116,28 @@ class MarketAnalyzerApp(ctk.CTk):
         )
         self.symbol_combo.grid(row=4, column=0, padx=20, pady=(5, 20), sticky="w")
 
-        # 4. Analyze Button
+        # 4. Analyze Button & Progress
         self.analyze_button = ctk.CTkButton(self.left_frame, text="開始分析", command=self.start_analysis_thread, font=ctk.CTkFont(size=14, weight="bold"))
-        self.analyze_button.grid(row=6, column=0, padx=20, pady=(0, 20), sticky="ew")
+        self.analyze_button.grid(row=6, column=0, padx=20, pady=(0, 10), sticky="ew")
+        
+        self.progressbar = ctk.CTkProgressBar(self.left_frame)
+        self.progressbar.grid(row=7, column=0, padx=20, pady=(0, 20), sticky="ew")
+        self.progressbar.set(0)
 
-        # 5. Log Output Box
-        log_label = ctk.CTkLabel(self.left_frame, text="執行日誌", font=ctk.CTkFont(size=14))
-        log_label.grid(row=7, column=0, padx=20, pady=(0, 0), sticky="w")
+        # 5. Log Output Box (Collapsible)
+        log_header_frame = ctk.CTkFrame(self.left_frame, fg_color="transparent")
+        log_header_frame.grid(row=8, column=0, padx=20, pady=(0, 5), sticky="ew")
+        log_header_frame.grid_columnconfigure(0, weight=1)
+        
+        log_label = ctk.CTkLabel(log_header_frame, text="執行日誌", font=ctk.CTkFont(size=14))
+        log_label.grid(row=0, column=0, sticky="w")
+        
+        self.toggle_log_btn = ctk.CTkButton(log_header_frame, text="隱藏日誌", width=80, height=24, fg_color="transparent", border_width=1, text_color=("gray10", "gray90"), command=self.toggle_logs)
+        self.toggle_log_btn.grid(row=0, column=1, sticky="e")
         
         self.log_textbox = ctk.CTkTextbox(self.left_frame, width=300, height=300, state="disabled", font=ctk.CTkFont(family="Consolas", size=12))
-        self.log_textbox.grid(row=8, column=0, padx=20, pady=(5, 20), sticky="nsew")
+        self.log_textbox.grid(row=9, column=0, padx=20, pady=(0, 20), sticky="nsew")
+        self.logs_visible = True
 
         # Redirect standard output to our textbox
         sys.stdout = StdoutRedirector(self.log_textbox)
@@ -141,11 +161,29 @@ class MarketAnalyzerApp(ctk.CTk):
         # We will store the canvas widgets so we can destroy them before redrawing
         self.canvas_heatmaps = None
         self.canvas_barcharts = None
+        # Dashboard for stats tab
+        self.stats_scrollable_frame = ctk.CTkScrollableFrame(self.tab_stats, fg_color="transparent")
+        self.stats_scrollable_frame.pack(fill="both", expand=True, padx=10, pady=10)
+        self.stats_scrollable_frame.grid_columnconfigure((0, 1), weight=1)
         
-        # Create text box for stats tab
-        self.stats_textbox = ctk.CTkTextbox(self.tab_stats, font=ctk.CTkFont(family="Consolas", size=14))
-        self.stats_textbox.pack(fill="both", expand=True, padx=20, pady=20)
-        self.stats_textbox.configure(state="disabled")
+        # We will populate this dynamically in render_plots
+        self.stat_cards = []
+
+    def change_appearance_mode_event(self):
+        if self.appearance_switch.get() == 1:
+            ctk.set_appearance_mode("dark")
+        else:
+            ctk.set_appearance_mode("light")
+
+    def toggle_logs(self):
+        if self.logs_visible:
+            self.log_textbox.grid_remove()
+            self.toggle_log_btn.configure(text="顯示日誌")
+            self.logs_visible = False
+        else:
+            self.log_textbox.grid()
+            self.toggle_log_btn.configure(text="隱藏日誌")
+            self.logs_visible = True
 
     def clear_logs(self):
         self.log_textbox.configure(state="normal")
@@ -167,8 +205,9 @@ class MarketAnalyzerApp(ctk.CTk):
         category_name = self.category_var.get()
         market_type = MARKET_CATEGORIES[category_name]["type"]
         
-        # Disable button during processing
         self.analyze_button.configure(state="disabled", text="分析中...")
+        self.progressbar.set(0)
+        self.progressbar.start()
         self.clear_logs()
         
         print("=" * 40)
@@ -187,7 +226,7 @@ class MarketAnalyzerApp(ctk.CTk):
                 df_raw = fetch_forex_data(symbol, days=729)
                 
             if df_raw.empty:
-                print(f"\n❌ 獲取資料失敗，或找不到 {symbol} 的數據。")
+                print(f"\n[錯誤] 獲取資料失敗，或找不到 {symbol} 的數據。")
                 self.reset_button()
                 return
                 
@@ -217,14 +256,41 @@ class MarketAnalyzerApp(ctk.CTk):
         finally:
             self.reset_button()
 
-    def render_plots(self, fig_heatmaps, fig_barcharts, stats_text):
+    def create_metric_card(self, parent, row, col, title, value, subtitle=""):
+        card = ctk.CTkFrame(parent, corner_radius=8)
+        card.grid(row=row, column=col, padx=10, pady=10, sticky="nsew")
+        
+        title_lbl = ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=14, weight="bold"), text_color=("gray50", "gray40"))
+        title_lbl.pack(padx=15, pady=(15, 5), anchor="w")
+        
+        val_lbl = ctk.CTkLabel(card, text=value, font=ctk.CTkFont(size=24, weight="bold"))
+        val_lbl.pack(padx=15, pady=0, anchor="w")
+        
+        if subtitle:
+            sub_lbl = ctk.CTkLabel(card, text=subtitle, font=ctk.CTkFont(size=12), text_color=("gray50", "gray40"))
+            sub_lbl.pack(padx=15, pady=(5, 15), anchor="w")
+        else:
+            # Just add padding at the bottom
+            padding = ctk.CTkLabel(card, text="", font=ctk.CTkFont(size=1))
+            padding.pack(padx=15, pady=(0, 15), anchor="w")
+            
+        return card
+
+    def render_plots(self, fig_heatmaps, fig_barcharts, stats_data):
         """Must be called in the main thread using after()"""
         
+        self.progressbar.stop()
+        self.progressbar.set(1)
+        
         # Clean up old canvases if they exist
+        for child in self.tab_heatmaps.winfo_children():
+            child.destroy()
+        for child in self.tab_barcharts.winfo_children():
+            child.destroy()
         if self.canvas_heatmaps:
-            self.canvas_heatmaps.get_tk_widget().destroy()
+            self.canvas_heatmaps = None
         if self.canvas_barcharts:
-            self.canvas_barcharts.get_tk_widget().destroy()
+            self.canvas_barcharts = None
             
         # Ensure older matplotlib figures are closed to save memory
         plt.close('all')
@@ -233,21 +299,59 @@ class MarketAnalyzerApp(ctk.CTk):
             self.canvas_heatmaps = FigureCanvasTkAgg(fig_heatmaps, master=self.tab_heatmaps)
             widget = self.canvas_heatmaps.get_tk_widget()
             widget.pack(fill="both", expand=True)
+            toolbar = NavigationToolbar2Tk(self.canvas_heatmaps, self.tab_heatmaps)
+            toolbar.update()
             
         if fig_barcharts:
             self.canvas_barcharts = FigureCanvasTkAgg(fig_barcharts, master=self.tab_barcharts)
             widget = self.canvas_barcharts.get_tk_widget()
             widget.pack(fill="both", expand=True)
+            toolbar = NavigationToolbar2Tk(self.canvas_barcharts, self.tab_barcharts)
+            toolbar.update()
             
-        # Update text output in stats tab
-        self.stats_textbox.configure(state="normal")
-        self.stats_textbox.delete("1.0", "end")
-        self.stats_textbox.insert("end", stats_text)
-        self.stats_textbox.configure(state="disabled")
+        # Update Dashboard Metric Cards
+        for card in self.stat_cards:
+            card.destroy()
+        self.stat_cards = []
+        
+        if not stats_data or not isinstance(stats_data, dict):
+            lbl = ctk.CTkLabel(self.stats_scrollable_frame, text="無效的統計數據或無數據")
+            lbl.grid(row=0, column=0, padx=20, pady=20)
+            self.stat_cards.append(lbl)
+            return
+            
+        # Row 0: Overall metrics
+        card1 = self.create_metric_card(self.stats_scrollable_frame, 0, 0, "最大波動率時段", stats_data.get('max_volatility_val', 'N/A'), f"時段: {stats_data.get('max_volatility_time', 'N/A')}")
+        self.stat_cards.append(card1)
+
+        card2 = self.create_metric_card(self.stats_scrollable_frame, 0, 1, "最大交易量時段", stats_data.get('max_volume_val', 'N/A'), f"時段: {stats_data.get('max_volume_time', 'N/A')}")
+        self.stat_cards.append(card2)
+        
+        card3 = self.create_metric_card(self.stats_scrollable_frame, 1, 0, "總平均波動率", stats_data.get('avg_volatility', 'N/A'), f"資料筆數: {stats_data.get('total_hours', 'N/A')} 小時")
+        self.stat_cards.append(card3)
+
+        card4 = self.create_metric_card(self.stats_scrollable_frame, 1, 1, "每小時平均交易量", stats_data.get('avg_volume', 'N/A'), "")
+        self.stat_cards.append(card4)
+        
+        # Row 2: Daily Top Volatility (List)
+        d_volat = stats_data.get('daily_top_volatility', [])
+        d_volat_text = "\n".join(d_volat) if d_volat else "無數據"
+        card5 = self.create_metric_card(self.stats_scrollable_frame, 2, 0, "每日最大波動時段", d_volat_text, "")
+        self.stat_cards.append(card5)
+        
+        # Row 2: Daily Top Volume (List)
+        d_vol = stats_data.get('daily_top_volume', [])
+        d_vol_text = "\n".join(d_vol) if d_vol else "無數據"
+        card6 = self.create_metric_card(self.stats_scrollable_frame, 2, 1, "每日最大交易量時段", d_vol_text, "")
+        self.stat_cards.append(card6)
 
     def reset_button(self):
         """Must be called to re-enable the button after thread finishes"""
-        self.after(0, lambda: self.analyze_button.configure(state="normal", text="開始分析"))
+        self.after(0, lambda: [
+            self.analyze_button.configure(state="normal", text="開始分析"),
+            self.progressbar.stop(),
+            self.progressbar.set(0)
+        ])
 
 if __name__ == "__main__":
     app = MarketAnalyzerApp()
